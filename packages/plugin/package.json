@@ -1,0 +1,58 @@
+{
+  "name": "media-opencode",
+  "version": "0.1.0",
+  "description": "Adaptive embedded media for the OpenCode terminal UI",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yond5413/media-opencode-plugin.git",
+    "directory": "packages/plugin"
+  },
+  "homepage": "https://github.com/yond5413/media-opencode-plugin#readme",
+  "bugs": "https://github.com/yond5413/media-opencode-plugin/issues",
+  "sideEffects": false,
+  "exports": {
+    "./tui": {
+      "types": "./src/tui.tsx",
+      "import": "./src/tui.tsx"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "media-opencode-core": "0.1.0"
+  },
+  "peerDependencies": {
+    "@opencode-ai/plugin": ">=1.18.0",
+    "@opentui/core": ">=0.4.5",
+    "@opentui/solid": ">=0.4.5",
+    "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode-ai/plugin": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "bun": ">=1.3.0",
+    "opencode": ">=1.18.0"
+  },
+  "keywords": [
+    "media",
+    "opencode",
+    "opencode-plugin",
+    "terminal",
+    "video"
+  ]
+}
