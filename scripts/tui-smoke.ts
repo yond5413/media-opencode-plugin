@@ -15,13 +15,14 @@ const installedExecutable = resolve(
 const executable = process.env.OPENCODE_BIN ?? (existsSync(installedExecutable) ? installedExecutable : "opencode")
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const workingDirectory = process.env.MEDIA_TEST_CWD ?? process.argv[2] ?? projectRoot
-const mediaUrl = process.env.MEDIA_TEST_URL ?? "https://www.youtube.com/watch?v=jNQXAC9IVRw"
-const mediaTitle = process.env.MEDIA_TEST_TITLE ?? "Me at the zoo"
+const mediaUrl = process.env.MEDIA_TEST_URL
+  ?? "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
+const mediaTitle = process.env.MEDIA_TEST_TITLE ?? "ForBiggerBlazes.mp4"
 const escapeKey = "\x1b[27u"
 const controlC = "\x1b[99;5u"
 const delayCommand = process.platform === "win32"
-  ? "powershell.exe -NoProfile -Command Start-Sleep -Seconds 60"
-  : "sleep 60"
+  ? "powershell.exe -NoProfile -Command Start-Sleep -Seconds 15"
+  : "sleep 15"
 const prompt = process.env.MEDIA_TEST_PROMPT
   ?? `Use the Bash tool to run ${delayCommand}. Do not do anything else.`
 const expectSixel = process.env.MEDIA_TEST_SIXEL === "1"
@@ -37,10 +38,16 @@ let pluginLoadingSeen = false
 let syncReplySent = false
 const { Terminal } = Headless
 const screenTerminal = new Terminal({ cols: 140, rows: 45, allowProposedApi: true })
+const projectTuiConfig = resolve(projectRoot, ".opencode", "tui.json")
 const smokeEnvironment: Record<string, string | undefined> = {
   ...process.env,
   TERM: "xterm-256color",
   COLORTERM: "truecolor",
+}
+if (process.env.MEDIA_TEST_USE_USER_CONFIG !== "1" && existsSync(projectTuiConfig)) {
+  smokeEnvironment.XDG_CONFIG_HOME = resolve(tmpdir(), "media-opencode-smoke-config")
+  smokeEnvironment.OPENCODE_TUI_CONFIG = projectTuiConfig
+  smokeEnvironment.OPENCODE_DISABLE_PROJECT_CONFIG = "1"
 }
 if (expectSixel) smokeEnvironment.WT_SESSION ||= "media-opencode-smoke"
 else delete smokeEnvironment["WT_SESSION"]
@@ -169,8 +176,9 @@ try {
 
   terminal.resize(140, 45)
   screenTerminal.resize(140, 45)
-  await interrupt()
-  await waitFor("idle playback paused", /waiting for the agent/i, 60_000)
+  // Stock OpenCode 1.18.16 can crash inside Bun while cancelling an active tool.
+  if (process.env.MEDIA_TEST_CANCEL === "1") await interrupt()
+  await waitFor("idle playback paused", /waiting for the agent/i, 90_000)
   await sleep(5_000)
   await runSlash("/media-mute", /Mute or unmute embedded video/i, /Video audio enabled/i)
   await sleep(1_000)

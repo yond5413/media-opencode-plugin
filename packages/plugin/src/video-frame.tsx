@@ -125,8 +125,11 @@ export function calculateSixelOverlayViewport(
   const limits = mode === "pixels" ? SIXEL_PIXEL_LIMITS : SIXEL_AUTO_LIMITS
   const cellWidth = resolution.width / Math.max(1, terminalWidth)
   const cellHeight = resolution.height / Math.max(1, terminalHeight)
-  const drawWidth = Math.max(2, Math.min(limits.width, Math.round(cellsWide * cellWidth)))
-  const drawHeight = Math.max(2, Math.min(limits.height, Math.round(cellsHigh * cellHeight)))
+  const pixelWidth = Math.max(2, Math.round(cellsWide * cellWidth))
+  const pixelHeight = Math.max(2, Math.round(cellsHigh * cellHeight))
+  const scale = Math.min(1, limits.width / pixelWidth, limits.height / pixelHeight)
+  const drawWidth = Math.max(2, Math.floor(pixelWidth * scale))
+  const drawHeight = Math.max(2, Math.floor(pixelHeight * scale))
   return {
     width: drawWidth,
     height: drawHeight,
@@ -163,6 +166,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
   let resizeTimer: ReturnType<typeof setTimeout> | null = null
   let resolutionKey: string | null = null
   let pixelOutputFailed = false
+  let overlayUnderlayReady = false
   let disposed = false
 
   const releaseImage = () => {
@@ -173,6 +177,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
   const releaseOverlay = () => {
     overlay?.dispose()
     overlay = null
+    overlayUnderlayReady = false
   }
 
   const terminalCellAspect = () => {
@@ -294,6 +299,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
       terminalCellAspect(),
     )
     if (surface.frameBuffer.width !== target.width || surface.frameBuffer.height !== target.height) {
+      overlayUnderlayReady = false
       surface.width = target.width
       surface.height = target.height
       return
@@ -311,6 +317,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
 
   const resetLayout = () => {
     viewport = null
+    overlayUnderlayReady = false
     if (surface && !surface.isDestroyed) surface.width = "100%"
     scheduleLayout()
   }
@@ -339,28 +346,25 @@ export function MediaSurface(props: MediaSurfaceProps) {
 
     const pixels = new Uint8Array(frame.buffer, frame.offset, frame.stride * frame.height)
 
-    currentSurface.frameBuffer.clear(BLACK)
     if (currentViewport.output === "blocks") {
-      const samples = new Uint8Array(12)
-      for (let y = 0; y < currentSurface.frameBuffer.height; y++) {
-        for (let x = 0; x < currentSurface.frameBuffer.width; x++) {
-          sampleScaledColor(pixels, frame, currentViewport, x * 2, y * 2, samples, 0)
-          sampleScaledColor(pixels, frame, currentViewport, x * 2 + 1, y * 2, samples, 3)
-          sampleScaledColor(pixels, frame, currentViewport, x * 2, y * 2 + 1, samples, 6)
-          sampleScaledColor(pixels, frame, currentViewport, x * 2 + 1, y * 2 + 1, samples, 9)
-          setQuadrantCell(currentSurface.frameBuffer, x, y, samples)
-        }
-      }
+      currentSurface.frameBuffer.clear(BLACK)
+      drawQuadrantFrame(currentSurface.frameBuffer, pixels, frame)
       currentSurface.requestRender()
       return
     }
 
     if (currentViewport.protocol === "sixel-overlay") {
+      if (!overlayUnderlayReady) {
+        currentSurface.frameBuffer.clear(BLACK)
+        drawQuadrantFrame(currentSurface.frameBuffer, pixels, frame)
+        overlayUnderlayReady = true
+      }
       if (!overlay?.submit(frame)) fallbackToBlocks()
       else currentSurface.requestRender()
       return
     }
 
+    currentSurface.frameBuffer.clear(BLACK)
     const NativeImage = OpenTUI.NativeImage as typeof OpenTUI.NativeImage | undefined
     if (!NativeImage || typeof currentSurface.frameBuffer.drawImage !== "function") {
       fallbackToBlocks()
@@ -408,6 +412,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
 
   createEffect(() => {
     const active = props.session()
+    overlay?.resetPalette()
     if (!active) return
     const unsubscribe = active.onFrame(drawFrame)
     onCleanup(unsubscribe)
@@ -489,19 +494,39 @@ function pixelResolutionKey(resolution: OpenTUI.PixelResolution | null): string 
   return resolution ? `${resolution.width}x${resolution.height}` : null
 }
 
+export function drawQuadrantFrame(
+  buffer: OpenTUI.OptimizedBuffer,
+  pixels: Uint8Array,
+  frame: PlaybackFrame,
+): void {
+  const samples = new Uint8Array(12)
+  const drawWidth = buffer.width * 2
+  const drawHeight = buffer.height * 2
+  for (let y = 0; y < buffer.height; y++) {
+    for (let x = 0; x < buffer.width; x++) {
+      sampleScaledColor(pixels, frame, drawWidth, drawHeight, x * 2, y * 2, samples, 0)
+      sampleScaledColor(pixels, frame, drawWidth, drawHeight, x * 2 + 1, y * 2, samples, 3)
+      sampleScaledColor(pixels, frame, drawWidth, drawHeight, x * 2, y * 2 + 1, samples, 6)
+      sampleScaledColor(pixels, frame, drawWidth, drawHeight, x * 2 + 1, y * 2 + 1, samples, 9)
+      setQuadrantCell(buffer, x, y, samples)
+    }
+  }
+}
+
 function sampleScaledColor(
   pixels: Uint8Array,
   frame: PlaybackFrame,
-  viewport: MediaViewport,
+  drawWidth: number,
+  drawHeight: number,
   outputX: number,
   outputY: number,
   target: Uint8Array,
   targetOffset: number,
 ): void {
-  const sourceLeft = Math.min(frame.width - 1, Math.floor(outputX * frame.width / viewport.drawWidth))
-  const sourceTop = Math.min(frame.height - 1, Math.floor(outputY * frame.height / viewport.drawHeight))
-  const sourceRight = Math.max(sourceLeft + 1, Math.min(frame.width, Math.ceil((outputX + 1) * frame.width / viewport.drawWidth)))
-  const sourceBottom = Math.max(sourceTop + 1, Math.min(frame.height, Math.ceil((outputY + 1) * frame.height / viewport.drawHeight)))
+  const sourceLeft = Math.min(frame.width - 1, Math.floor(outputX * frame.width / drawWidth))
+  const sourceTop = Math.min(frame.height - 1, Math.floor(outputY * frame.height / drawHeight))
+  const sourceRight = Math.max(sourceLeft + 1, Math.min(frame.width, Math.ceil((outputX + 1) * frame.width / drawWidth)))
+  const sourceBottom = Math.max(sourceTop + 1, Math.min(frame.height, Math.ceil((outputY + 1) * frame.height / drawHeight)))
   let red = 0
   let green = 0
   let blue = 0

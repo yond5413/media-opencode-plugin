@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, spyOn, test } from "bun:test"
 import type { PlaybackFrame, ResolvedMedia } from "media-opencode-core"
+import * as OpenTUI from "@opentui/core"
 import { NativeImage, OptimizedBuffer } from "@opentui/core"
 import { setRendererCapabilities } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
@@ -9,6 +10,7 @@ import {
   calculateBlockViewport,
   calculatePixelViewport,
   calculateSixelOverlayViewport,
+  drawQuadrantFrame,
   MediaSurface,
   resolveMediaRenderProtocol,
 } from "../src/video-frame"
@@ -102,10 +104,76 @@ describe("media video surface", () => {
       height: 160,
       drawWidth: 288,
       drawHeight: 160,
-      maxFps: 12,
+      maxFps: 6,
       output: "pixels",
       protocol: "sixel-overlay",
     })
+  })
+
+  test("preserves aspect ratio when the Sixel footprint exceeds the height limit", () => {
+    expect(calculateSixelOverlayViewport(
+      50,
+      50,
+      100,
+      50,
+      { width: 800, height: 800 },
+      "auto",
+      15,
+    )).toEqual({
+      width: 135,
+      height: 270,
+      drawWidth: 135,
+      drawHeight: 270,
+      maxFps: 6,
+      output: "pixels",
+      protocol: "sixel-overlay",
+    })
+  })
+
+  test("preserves aspect ratio when the Sixel footprint exceeds the width limit", () => {
+    expect(calculateSixelOverlayViewport(
+      100,
+      25,
+      100,
+      50,
+      { width: 800, height: 400 },
+      "auto",
+      15,
+    )).toEqual({
+      width: 480,
+      height: 120,
+      drawWidth: 480,
+      drawHeight: 120,
+      maxFps: 6,
+      output: "pixels",
+      protocol: "sixel-overlay",
+    })
+  })
+
+  test("allows a bounded higher Sixel frame rate in explicit pixel mode", () => {
+    expect(calculateSixelOverlayViewport(
+      36,
+      10,
+      140,
+      45,
+      { width: 1120, height: 720 },
+      "pixels",
+      15,
+    ).maxFps).toBe(8)
+  })
+
+  test("can keep the quadrant fallback populated beneath a pixel overlay", () => {
+    const buffer = OptimizedBuffer.create(3, 2, "unicode")
+    const frame = stripedPlaybackFrame(12, 8)
+    const draw = spyOn(buffer, "setCell")
+    try {
+      drawQuadrantFrame(buffer, new Uint8Array(frame.buffer), frame)
+      expect(draw).toHaveBeenCalledTimes(6)
+      expect(draw.mock.calls.some((call) => call[2] !== " ")).toBe(true)
+    } finally {
+      draw.mockRestore()
+      buffer.destroy()
+    }
   })
 
   test("falls back to blocks when the OpenCode host lacks native image APIs", () => {
@@ -140,6 +208,66 @@ describe("media video surface", () => {
     } finally {
       draw.mockRestore()
       setup.renderer.destroy()
+    }
+  })
+
+  test("keeps the Sixel quadrant underlay stable until layout resets", async () => {
+    const previousSession = process.env.WT_SESSION
+    process.env.WT_SESSION = "test-session"
+    const source = new FrameSource()
+    let decoder = { width: 0, height: 0, maxFps: 0 }
+    const protocol = spyOn(OpenTUI, "resolveImageRenderProtocol").mockReturnValue("sixel-overlay" as never)
+    let setup: Awaited<ReturnType<typeof testRender>> | null = null
+    try {
+      setup = await testRender(() => (
+        <MediaSurface
+          media={MEDIA}
+          session={() => source as unknown as MediaSession}
+          graphics="auto"
+          maxRows={16}
+          maxFps={15}
+          onViewport={(next) => {
+            if (next) decoder = next
+          }}
+        />
+      ), { width: 40, height: 20 })
+      Object.assign(setup.renderer, { screenMode: "alternate-screen", useMouse: true })
+      const write = spyOn(setup.renderer.currentRenderBuffer.lib, "writeOut").mockImplementation(() => {})
+      setRendererCapabilities(setup.renderer, {
+        sixel: true,
+        sync: true,
+        image_protocol: "sixel",
+        multiplexer: "none",
+      })
+      ;(setup.renderer as unknown as { _resolution: { width: number; height: number } })._resolution = { width: 400, height: 320 }
+      setup.renderer.emit("capabilities", setup.renderer.capabilities)
+      await settle(setup)
+      expect(decoder.width).toBeGreaterThan(2)
+
+      const draw = spyOn(OptimizedBuffer.prototype, "setCell")
+      try {
+        const firstStart = draw.mock.calls.length
+        source.emit(stripedPlaybackFrame(decoder.width, decoder.height))
+        expect(draw.mock.calls.length - firstStart).toBeGreaterThan(0)
+
+        const secondStart = draw.mock.calls.length
+        source.emit(stripedPlaybackFrame(decoder.width, decoder.height))
+        expect(draw.mock.calls.length - secondStart).toBe(0)
+
+        setup.renderer.emit("resize", setup.renderer.width, setup.renderer.height)
+        await settle(setup)
+        const resizedStart = draw.mock.calls.length
+        source.emit(stripedPlaybackFrame(decoder.width, decoder.height))
+        expect(draw.mock.calls.length - resizedStart).toBeGreaterThan(0)
+      } finally {
+        draw.mockRestore()
+        write.mockRestore()
+      }
+    } finally {
+      setup?.renderer.destroy()
+      protocol.mockRestore()
+      if (previousSession === undefined) delete process.env.WT_SESSION
+      else process.env.WT_SESSION = previousSession
     }
   })
 
