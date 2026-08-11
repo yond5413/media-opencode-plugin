@@ -5,12 +5,22 @@ import { extend, useRenderer } from "@opentui/solid"
 import { createEffect, onCleanup, onMount } from "./solid"
 import type { DecoderViewport, MediaController } from "./controller"
 import { fitCellSurface, type GraphicsMode } from "./options"
+import {
+  SIXEL_AUTO_LIMITS,
+  SIXEL_PIXEL_LIMITS,
+  acquireSixelOverlay,
+  canUseSixelOverlay,
+  probeSixelOverlay,
+  type SixelOverlayHandle,
+} from "./sixel-overlay"
+
+export type MediaRenderProtocol = Exclude<OpenTUI.ImageRenderProtocol, "auto"> | "sixel-overlay"
 
 export interface MediaViewport extends DecoderViewport {
   drawWidth: number
   drawHeight: number
   output: "pixels" | "blocks"
-  protocol: Exclude<OpenTUI.ImageRenderProtocol, "auto">
+  protocol: MediaRenderProtocol
 }
 
 interface MediaSurfaceProps {
@@ -103,6 +113,31 @@ export function calculateBlockViewport(
   }
 }
 
+export function calculateSixelOverlayViewport(
+  cellsWide: number,
+  cellsHigh: number,
+  terminalWidth: number,
+  terminalHeight: number,
+  resolution: OpenTUI.PixelResolution,
+  mode: "auto" | "pixels",
+  maxFps: number,
+): MediaViewport {
+  const limits = mode === "pixels" ? SIXEL_PIXEL_LIMITS : SIXEL_AUTO_LIMITS
+  const cellWidth = resolution.width / Math.max(1, terminalWidth)
+  const cellHeight = resolution.height / Math.max(1, terminalHeight)
+  const drawWidth = Math.max(2, Math.min(limits.width, Math.round(cellsWide * cellWidth)))
+  const drawHeight = Math.max(2, Math.min(limits.height, Math.round(cellsHigh * cellHeight)))
+  return {
+    width: drawWidth,
+    height: drawHeight,
+    drawWidth,
+    drawHeight,
+    maxFps: Math.min(maxFps, limits.maxFps),
+    output: "pixels",
+    protocol: "sixel-overlay",
+  }
+}
+
 export function resolveMediaRenderProtocol(
   runtime: {
     NativeImage?: typeof OpenTUI.NativeImage
@@ -111,8 +146,11 @@ export function resolveMediaRenderProtocol(
   capabilities: Parameters<typeof OpenTUI.resolveImageRenderProtocol>[1],
   hasResolution: boolean,
   hasDrawImage: boolean,
-): Exclude<OpenTUI.ImageRenderProtocol, "auto"> {
-  if (!runtime.NativeImage || !runtime.resolveImageRenderProtocol || !hasDrawImage) return "blocks"
+  hasSixelOverlay = false,
+): MediaRenderProtocol {
+  if (!runtime.NativeImage || !runtime.resolveImageRenderProtocol || !hasDrawImage) {
+    return hasSixelOverlay ? "sixel-overlay" : "blocks"
+  }
   return runtime.resolveImageRenderProtocol("auto", capabilities, hasResolution)
 }
 
@@ -121,6 +159,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
   let surface: OpenTUI.FrameBufferRenderable | null = null
   let viewport: MediaViewport | null = null
   let image: OpenTUI.NativeImage | null = null
+  let overlay: SixelOverlayHandle | null = null
   let resizeTimer: ReturnType<typeof setTimeout> | null = null
   let resolutionKey: string | null = null
   let pixelOutputFailed = false
@@ -129,6 +168,11 @@ export function MediaSurface(props: MediaSurfaceProps) {
   const releaseImage = () => {
     image?.dispose()
     image = null
+  }
+
+  const releaseOverlay = () => {
+    overlay?.dispose()
+    overlay = null
   }
 
   const terminalCellAspect = () => {
@@ -150,9 +194,21 @@ export function MediaSurface(props: MediaSurfaceProps) {
       renderer.capabilities,
       resolution !== null,
       typeof surface.frameBuffer.drawImage === "function",
+      canUseSixelOverlay(renderer),
     )
     if (props.graphics === "blocks" || pixelOutputFailed || protocol === "blocks" || !resolution) {
       return calculateBlockViewport(cellsWide, cellsHigh, terminalCellAspect(), props.maxFps)
+    }
+    if (protocol === "sixel-overlay") {
+      return calculateSixelOverlayViewport(
+        cellsWide,
+        cellsHigh,
+        renderer.terminalWidth,
+        renderer.terminalHeight,
+        resolution,
+        props.graphics,
+        props.maxFps,
+      )
     }
     return calculatePixelViewport(
       cellsWide,
@@ -167,7 +223,13 @@ export function MediaSurface(props: MediaSurfaceProps) {
   }
 
   const redrawImage = (next: MediaViewport) => {
-    if (!surface || surface.isDestroyed || !image || next.output !== "pixels") return
+    if (
+      !surface
+      || surface.isDestroyed
+      || !image
+      || next.output !== "pixels"
+      || next.protocol === "sixel-overlay"
+    ) return
     surface.frameBuffer.clear(BLACK)
     const drawn = surface.frameBuffer.drawImage(
       image,
@@ -189,7 +251,15 @@ export function MediaSurface(props: MediaSurfaceProps) {
   const publishViewport = () => {
     if (disposed) return
     resolutionKey = pixelResolutionKey(renderer.resolution)
-    const next = computeViewport()
+    let next = computeViewport()
+    if (next?.protocol === "sixel-overlay" && !overlay) {
+      overlay = acquireSixelOverlay(renderer, fallbackToBlocks)
+      if (!overlay) {
+        fallbackToBlocks()
+        return
+      }
+    }
+    if (next?.protocol !== "sixel-overlay") releaseOverlay()
     if (!next || (viewport && sameViewport(viewport, next))) return
     viewport = next
     if (next.output === "blocks") releaseImage()
@@ -199,13 +269,28 @@ export function MediaSurface(props: MediaSurfaceProps) {
 
   const reconcileLayout = () => {
     if (!surface || surface.isDestroyed) return
-    const availableWidth = Math.max(surface.frameBuffer.width, surface.parent?.width ?? 0)
+    let availableWidth = Math.max(surface.frameBuffer.width, surface.parent?.width ?? 0)
     if (availableWidth < 1) return
+    let maxRows = props.maxRows
+    const protocol = resolveMediaRenderProtocol(
+      OpenTUI,
+      renderer.capabilities,
+      renderer.resolution !== null,
+      typeof surface.frameBuffer.drawImage === "function",
+      canUseSixelOverlay(renderer),
+    )
+    if (props.graphics !== "blocks" && !pixelOutputFailed && protocol === "sixel-overlay" && renderer.resolution) {
+      const limits = props.graphics === "pixels" ? SIXEL_PIXEL_LIMITS : SIXEL_AUTO_LIMITS
+      const cellWidth = renderer.resolution.width / Math.max(1, renderer.terminalWidth)
+      const cellHeight = renderer.resolution.height / Math.max(1, renderer.terminalHeight)
+      availableWidth = Math.min(availableWidth, Math.max(2, Math.floor(limits.width / Math.max(1, cellWidth))))
+      maxRows = Math.min(maxRows, Math.max(1, Math.floor(limits.height / Math.max(1, cellHeight))))
+    }
     const target = fitCellSurface(
       props.media.width,
       props.media.height,
       availableWidth,
-      props.maxRows,
+      maxRows,
       terminalCellAspect(),
     )
     if (surface.frameBuffer.width !== target.width || surface.frameBuffer.height !== target.height) {
@@ -230,11 +315,12 @@ export function MediaSurface(props: MediaSurfaceProps) {
     scheduleLayout()
   }
 
-  const fallbackToBlocks = () => {
+  function fallbackToBlocks() {
+    if (disposed) return
     pixelOutputFailed = true
     releaseImage()
-    viewport = null
-    publishViewport()
+    releaseOverlay()
+    resetLayout()
   }
 
   const drawFrame = (frame: PlaybackFrame) => {
@@ -252,10 +338,6 @@ export function MediaSurface(props: MediaSurfaceProps) {
     ) return
 
     const pixels = new Uint8Array(frame.buffer, frame.offset, frame.stride * frame.height)
-    for (let row = 0; row < frame.height; row++) {
-      const end = row * frame.stride + frame.width * 4
-      for (let index = row * frame.stride + 3; index < end; index += 4) pixels[index] = 255
-    }
 
     currentSurface.frameBuffer.clear(BLACK)
     if (currentViewport.output === "blocks") {
@@ -273,10 +355,21 @@ export function MediaSurface(props: MediaSurfaceProps) {
       return
     }
 
+    if (currentViewport.protocol === "sixel-overlay") {
+      if (!overlay?.submit(frame)) fallbackToBlocks()
+      else currentSurface.requestRender()
+      return
+    }
+
     const NativeImage = OpenTUI.NativeImage as typeof OpenTUI.NativeImage | undefined
     if (!NativeImage || typeof currentSurface.frameBuffer.drawImage !== "function") {
       fallbackToBlocks()
       return
+    }
+
+    for (let row = 0; row < frame.height; row++) {
+      const end = row * frame.stride + frame.width * 4
+      for (let index = row * frame.stride + 3; index < end; index += 4) pixels[index] = 255
     }
 
     let nextImage: OpenTUI.NativeImage | null = null
@@ -331,23 +424,35 @@ export function MediaSurface(props: MediaSurfaceProps) {
   })
 
   onMount(() => {
+    let stopSixelProbe = () => {}
     const refreshCapabilities = () => {
       pixelOutputFailed = false
       resetLayout()
+    }
+    const restartSixelProbe = () => {
+      stopSixelProbe()
+      stopSixelProbe = probeSixelOverlay(renderer, refreshCapabilities)
     }
     const refreshResolution = () => {
       const next = pixelResolutionKey(renderer.resolution)
       if (resolutionKey === next) return
       resolutionKey = next
       resetLayout()
+      restartSixelProbe()
     }
     const refreshSize = () => resetLayout()
-    renderer.on("capabilities", refreshCapabilities)
+    const onCapabilities = () => {
+      refreshCapabilities()
+      restartSixelProbe()
+    }
+    renderer.on("capabilities", onCapabilities)
     renderer.on("resize", refreshSize)
     renderer.on("frame", refreshResolution)
     reconcileLayout()
+    restartSixelProbe()
     onCleanup(() => {
-      renderer.off("capabilities", refreshCapabilities)
+      stopSixelProbe()
+      renderer.off("capabilities", onCapabilities)
       renderer.off("resize", refreshSize)
       renderer.off("frame", refreshResolution)
     })
@@ -358,6 +463,7 @@ export function MediaSurface(props: MediaSurfaceProps) {
     if (resizeTimer) clearTimeout(resizeTimer)
     resizeTimer = null
     releaseImage()
+    releaseOverlay()
     props.onViewport(null)
   })
 
@@ -369,6 +475,12 @@ export function MediaSurface(props: MediaSurfaceProps) {
       respectAlpha={false}
       flexShrink={0}
       onSizeChange={reconcileLayout}
+      renderAfter={() => {
+        const current = viewport
+        if (surface && current?.protocol === "sixel-overlay") {
+          overlay?.markRendered(surface, current.width, current.height)
+        }
+      }}
     />
   )
 }

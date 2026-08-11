@@ -1,6 +1,7 @@
 import { spawn } from "@lydell/node-pty"
 import Headless from "@xterm/headless"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -23,26 +24,62 @@ const delayCommand = process.platform === "win32"
   : "sleep 60"
 const prompt = process.env.MEDIA_TEST_PROMPT
   ?? `Use the Bash tool to run ${delayCommand}. Do not do anything else.`
+const expectSixel = process.env.MEDIA_TEST_SIXEL === "1"
+const sixelMarkerPath = expectSixel ? resolve(tmpdir(), `media-opencode-sixel-${process.pid}.log`) : null
+if (sixelMarkerPath) rmSync(sixelMarkerPath, { force: true })
 let output = ""
 let exited = false
 let exitCode: number | null = null
 let lastDataAt = Date.now()
 let bytes = 0
+let sixelFrames = 0
+let pluginLoadingSeen = false
+let syncReplySent = false
 const { Terminal } = Headless
 const screenTerminal = new Terminal({ cols: 140, rows: 45, allowProposedApi: true })
+const smokeEnvironment: Record<string, string | undefined> = {
+  ...process.env,
+  TERM: "xterm-256color",
+  COLORTERM: "truecolor",
+}
+if (expectSixel) smokeEnvironment.WT_SESSION ||= "media-opencode-smoke"
+else delete smokeEnvironment["WT_SESSION"]
+if (sixelMarkerPath) {
+  smokeEnvironment.MEDIA_TEST_SIXEL_MARKER = sixelMarkerPath
+  smokeEnvironment.MEDIA_TEST_WINDOWS_TERMINAL_VERSION = "1.22.0"
+}
+const delayedWindowsLaunch = expectSixel && process.platform === "win32"
+const spawnExecutable = delayedWindowsLaunch ? "powershell.exe" : executable
+const spawnArguments = delayedWindowsLaunch
+  ? ["-NoProfile", "-Command", `Start-Sleep -Milliseconds 750; & '${executable.replaceAll("'", "''")}' '.'`]
+  : ["."]
 let resolveExit: () => void = () => {}
 const exitedPromise = new Promise<void>((resolve) => {
   resolveExit = resolve
 })
-const terminal = spawn(executable, ["."], {
+const terminal = spawn(spawnExecutable, spawnArguments, {
   cwd: workingDirectory,
-  env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
+  env: smokeEnvironment,
   name: "xterm-256color",
   cols: 140,
   rows: 45,
 })
-console.log("[tui-smoke] OpenCode spawned")
+console.log(`[tui-smoke] OpenCode spawned in ${workingDirectory}`)
 terminal.onData((data) => {
+  if (data.includes("Loading plugins")) pluginLoadingSeen = true
+  if (expectSixel) {
+    if (!syncReplySent && data.includes("\x1b[?u")) {
+      syncReplySent = true
+      terminal.write("\x1b[?2026;2$y")
+    }
+    if (data.includes("\x1b[c")) {
+      terminal.write("\x1b[?1;2;4c")
+    }
+    if (data.includes("\x1b[14t")) {
+      terminal.write(`\x1b[4;${screenTerminal.rows * 16};${screenTerminal.cols * 8}t`)
+    }
+    sixelFrames += data.split("\x1bP0;1;q").length - 1
+  }
   output += data
   bytes += Buffer.byteLength(data)
   lastDataAt = Date.now()
@@ -84,6 +121,7 @@ const waitForQuiet = async (timeoutMs: number) => {
 let failure: unknown
 try {
   await waitFor("home screen rendered", /Ask anything/i, 60_000)
+  await waitForPlugins(120_000)
   await waitForQuiet(120_000)
   terminal.write("/media")
   await waitFor("slash command suggested", /Play a video while the agent works/i, 10_000)
@@ -105,8 +143,9 @@ try {
   const resolutionMs = Date.now() - resolutionStartedAt
   await waitForFlag("video frame rendered", () => {
     const position = findPositions("media mode").find((item) => item.column >= 90)
-    return Boolean(position && panelFrameVisible(position))
+    return Boolean(position && (expectSixel ? observedSixelFrames() > 0 : panelFrameVisible(position)))
   }, 30_000)
+  const wideSixelFrames = observedSixelFrames()
   const firstFrameMs = Date.now() - playbackStartedAt
   const widePosition = findPositions("media mode").find((item) => item.column >= 90)
   if (!widePosition || widePosition.column < 90) throw new Error(`video did not render in the wide sidebar\n${screen()}`)
@@ -122,7 +161,7 @@ try {
   }, 30_000, /resolving media/i)
   await waitForFlag("narrow video frame rendered", () => {
     const position = findPositions("media mode").find((item) => item.column <= 5)
-    return Boolean(position && panelFrameVisible(position))
+    return Boolean(position && (expectSixel ? observedSixelFrames() > wideSixelFrames : panelFrameVisible(position)))
   }, 30_000, /resolving media/i)
   const resizeFrameMs = Date.now() - resizeStartedAt
   const narrowPosition = findPositions("media mode").find((item) => item.column <= 5)
@@ -132,7 +171,7 @@ try {
   screenTerminal.resize(140, 45)
   await interrupt()
   await waitFor("idle playback paused", /waiting for the agent/i, 60_000)
-  await sleep(1_000)
+  await sleep(5_000)
   await runSlash("/media-mute", /Mute or unmute embedded video/i, /Video audio enabled/i)
   await sleep(1_000)
   await runSlash("/media-mute", /Mute or unmute embedded video/i, /Video muted/i)
@@ -143,6 +182,8 @@ try {
     pluginLoaded: true,
     mediaResolved: true,
     frameRendered: true,
+    rendering: expectSixel ? "sixel-overlay" : "blocks",
+    sixelFrames: observedSixelFrames(),
     narrowFallback: true,
     commands: ["media", "media-mute", "media-stop"],
     resolutionMs,
@@ -163,6 +204,7 @@ try {
   await Promise.race([exitedPromise, sleep(5_000)])
   if (!exited) terminal.kill()
   await Promise.race([exitedPromise, sleep(5_000)])
+  if (sixelMarkerPath) rmSync(sixelMarkerPath, { force: true })
 }
 
 if (failure) console.error(failure)
@@ -170,6 +212,16 @@ process.exit(failure ? 1 : 0)
 
 function sleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
+}
+
+function observedSixelFrames(): number {
+  if (!sixelMarkerPath || !existsSync(sixelMarkerPath)) return sixelFrames
+  try {
+    const markedFrames = readFileSync(sixelMarkerPath, "utf8").split("\n").filter(Boolean).length
+    return Math.max(sixelFrames, markedFrames)
+  } catch {
+    return sixelFrames
+  }
 }
 
 async function waitForFlag(label: string, value: () => boolean, timeoutMs: number, forbidden?: RegExp): Promise<void> {
@@ -184,6 +236,25 @@ async function waitForFlag(label: string, value: () => boolean, timeoutMs: numbe
     await sleep(100)
   }
   throw new Error(`timed out waiting for ${label}\n${screen()}`)
+}
+
+async function waitForPlugins(timeoutMs: number): Promise<void> {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    const loading = /Loading plugins/i.test(screen())
+    pluginLoadingSeen ||= loading
+    if (pluginLoadingSeen && !loading && Date.now() - lastDataAt >= 500) {
+      console.log("[tui-smoke] plugins loaded")
+      return
+    }
+    if (!pluginLoadingSeen && Date.now() - started >= 10_000 && Date.now() - lastDataAt >= 1_500) {
+      console.log("[tui-smoke] plugin loading settled")
+      return
+    }
+    if (exited) throw new Error(`OpenCode exited with code ${exitCode} while loading plugins`)
+    await sleep(100)
+  }
+  throw new Error(`OpenCode did not finish loading plugins\n${screen()}`)
 }
 
 function screen(): string {

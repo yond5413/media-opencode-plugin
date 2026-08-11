@@ -9,8 +9,9 @@ Embedded media for the OpenCode terminal UI. Give it a YouTube link, livestream,
 
 ## Features
 
-- Automatically uses Kitty graphics or Sixel when both OpenTUI and the terminal expose native pixel graphics.
-- Falls back to safe, aspect-correct true-color quadrant rendering when the host lacks native-image APIs, pixel graphics are unavailable, or pixel drawing fails.
+- Automatically uses OpenTUI-native Kitty graphics or Sixel when the host exposes native pixel graphics.
+- Bridges stock OpenCode 1.18 to synchronized Sixel in direct Windows Terminal sessions, with strict positioning, occlusion, and cleanup guards.
+- Falls back to safe, aspect-correct true-color quadrant rendering when pixel graphics are unavailable or any guard fails.
 - Renders in OpenCode's right sidebar on wide terminals and moves to a compact bottom panel at 120 columns or narrower.
 - Recomputes the pixel and cell viewport on terminal resize without resolving the media URL again.
 - Pre-resolves configured media in the background and keeps resolved sources in a plugin-scoped in-memory cache.
@@ -95,7 +96,9 @@ Resolved signed stream URLs and request headers are never persisted. They remain
 
 ## Rendering And Lifecycle
 
-In `auto` mode, the renderer prefers Kitty graphics and then Sixel when the host OpenTUI runtime exports its native-image APIs. It derives the image footprint from the terminal's reported physical pixel resolution and cell grid, so media keeps the correct aspect ratio instead of assuming a fixed cell size. OpenCode 1.18's bundled OpenTUI 0.4.5 does not expose those APIs, so it box-filters an aspect-correct frame into adaptive true-color quadrant glyphs; OpenTUI 0.5.1 or newer can use native pixels. Missing terminal capabilities and pixel drawing failures also switch to the quadrant renderer.
+In `auto` mode, the renderer prefers Kitty graphics and then Sixel when the host OpenTUI runtime exports its native-image APIs. It derives the image footprint from the terminal's reported physical pixel resolution and cell grid, so media keeps the correct aspect ratio instead of assuming a fixed cell size. OpenTUI 0.5.1 or newer uses that native path.
+
+OpenCode 1.18's bundled OpenTUI 0.4.5 does not expose native-image APIs. In a direct Windows Terminal session, the plugin can instead encode the existing RGB0 frame with a stable 64-color palette and submit one synchronized Sixel payload through OpenTUI's serialized writer. This guarded bridge requires synchronized-output support, physical pixel resolution, alternate-screen mode, no terminal multiplexer, no conflicting graphics or protocol override, a fully visible surface, and ownership of every covered cell. Sixel support must be reported by OpenTUI, returned by a direct terminal probe, or confirmed from the active Windows Terminal process at version 1.22 or newer. It pauses behind dialogs and OpenTUI debug overlays, repaints stale cells before moving or stopping, and falls back to quadrants after any detection, encoding, output, placement, or lifecycle failure. Automatic bridge output is capped at 480x270 and 12 FPS; `graphics: "pixels"` raises that ceiling to 640x360 and 15 FPS.
 
 Terminal and panel resizes update the active decoder and redraw dimensions dynamically; they do not run yt-dlp again. The configured webpage URL is pre-resolved while idle and held in a plugin-scoped in-memory cache of up to three entries. Direct media paths such as MP4, WebM, HLS, and DASH bypass yt-dlp entirely.
 
@@ -129,7 +132,7 @@ Plugin entries may include options:
 | --- | --- | --- |
 | `url` | none | Initial HTTP or HTTPS media URL |
 | `muted` | `true` | Initial audio state before persisted state is available |
-| `graphics` | `auto` | `auto` selects Kitty/Sixel when both host and terminal support it, `pixels` prefers pixel output with a higher decode ceiling, and `blocks` forces the adaptive quadrant fallback |
+| `graphics` | `auto` | `auto` selects guarded Kitty/Sixel output when supported, `pixels` prefers pixel output with a higher ceiling, and `blocks` forces the adaptive quadrant fallback |
 | `maxRows` | `28` | Maximum video height in terminal rows, clamped to `6..40`; the compact panel caps this at 16 |
 | `maxFps` | `15` | Decode and render rate, clamped to `1..24` |
 | `ytDlpPath` | discovered | Explicit yt-dlp executable |
@@ -165,6 +168,13 @@ Real OpenCode TUI smoke test:
 bun run tui-smoke
 ```
 
+The default PTY smoke forces block output because its headless terminal does not display Sixel. On Windows Terminal 1.22 or newer, exercise the stock-OpenCode Sixel bridge with an emulated synchronized-output reply:
+
+```powershell
+$env:MEDIA_TEST_SIXEL = "1"
+bun run tui-smoke
+```
+
 The TUI smoke test uses Node 20+, a Windows/Linux/macOS PTY, a public YouTube fixture, and the configured OpenCode model. It verifies the URL dialog, wide sidebar, narrow fallback, decoded frame, idle pause, mute toggles, stop command, and cleanup. Pass a different OpenCode working directory as the first argument or set `MEDIA_TEST_CWD`. Override the fixture with `MEDIA_TEST_URL`, `MEDIA_TEST_TITLE`, and `MEDIA_TEST_PROMPT`; use `OPENCODE_BIN` to select the OpenCode executable.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for repository conventions.
@@ -184,4 +194,4 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 Copyright (C) 2026 media-opencode contributors.
 
-This project is licensed under the [GNU General Public License v3.0 only](LICENSE). libmpv and yt-dlp remain governed by their respective licenses.
+This project is licensed under the [GNU General Public License v3.0 only](LICENSE). `@lib/sixel` is 0BSD; libmpv and yt-dlp remain governed by their respective licenses.

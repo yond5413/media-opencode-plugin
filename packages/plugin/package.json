@@ -22,6 +22,7 @@
     "src"
   ],
   "dependencies": {
+    "@lib/sixel": "1.0.3",
     "media-opencode-core": "0.1.0"
   },
   "peerDependencies": {

@@ -8,6 +8,7 @@ import type { MediaSession } from "../src/controller"
 import {
   calculateBlockViewport,
   calculatePixelViewport,
+  calculateSixelOverlayViewport,
   MediaSurface,
   resolveMediaRenderProtocol,
 } from "../src/video-frame"
@@ -87,9 +88,30 @@ describe("media video surface", () => {
     })
   })
 
+  test("uses exact physical dimensions for the guarded Sixel overlay", () => {
+    expect(calculateSixelOverlayViewport(
+      36,
+      10,
+      140,
+      45,
+      { width: 1120, height: 720 },
+      "auto",
+      15,
+    )).toEqual({
+      width: 288,
+      height: 160,
+      drawWidth: 288,
+      drawHeight: 160,
+      maxFps: 12,
+      output: "pixels",
+      protocol: "sixel-overlay",
+    })
+  })
+
   test("falls back to blocks when the OpenCode host lacks native image APIs", () => {
     expect(resolveMediaRenderProtocol({}, null, true, true)).toBe("blocks")
     expect(resolveMediaRenderProtocol({ NativeImage }, null, true, true)).toBe("blocks")
+    expect(resolveMediaRenderProtocol({}, null, true, true, true)).toBe("sixel-overlay")
   })
 
   test("draws horizontal detail through the safe quadrant fallback", async () => {

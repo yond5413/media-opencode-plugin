@@ -1,6 +1,6 @@
 # media-opencode
 
-Embedded busy-state media for the OpenCode terminal UI. It renders yt-dlp-supported video inside OpenCode while the current agent session is working, without opening an external player. The adaptive renderer uses Kitty graphics or Sixel when both OpenTUI and the terminal support native pixels, and otherwise falls back to safe aspect-correct true-color quadrants. OpenCode 1.18's bundled OpenTUI 0.4.5 uses the quadrant fallback; OpenTUI 0.5.1 or newer can use native pixels.
+Embedded busy-state media for the OpenCode terminal UI. It renders yt-dlp-supported video inside OpenCode while the current agent session is working, without opening an external player. The adaptive renderer uses Kitty graphics or Sixel when both OpenTUI and the terminal support native pixels, bridges stock OpenCode 1.18 to guarded Sixel on Windows Terminal 1.22 or newer, and otherwise falls back to safe aspect-correct true-color quadrants.
 
 ## Requirements
 
