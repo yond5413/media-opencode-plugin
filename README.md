@@ -168,6 +168,12 @@ Real OpenCode TUI smoke test:
 bun run tui-smoke
 ```
 
+Exercise webpage extraction through yt-dlp in the same TUI flow:
+
+```sh
+bun run tui-smoke:ytdlp
+```
+
 The default PTY smoke forces block output because its headless terminal does not display Sixel. On Windows Terminal 1.22 or newer, exercise the stock-OpenCode Sixel bridge with an emulated synchronized-output reply:
 
 ```powershell
@@ -175,7 +181,7 @@ $env:MEDIA_TEST_SIXEL = "1"
 bun run tui-smoke
 ```
 
-The TUI smoke test uses Node 20+, a Windows/Linux/macOS PTY, a public direct-MP4 fixture, and the configured OpenCode model. It verifies the URL dialog, wide sidebar, narrow fallback, decoded frame, idle pause, mute toggles, stop command, and cleanup. Pass a different OpenCode working directory as the first argument or set `MEDIA_TEST_CWD`. Override the fixture with `MEDIA_TEST_URL`, `MEDIA_TEST_TITLE`, and `MEDIA_TEST_PROMPT`; use `OPENCODE_BIN` to select the OpenCode executable. The separate core smoke command above exercises webpage resolution through yt-dlp.
+The default TUI smoke test uses Node 22.18+, a Windows/Linux/macOS PTY, a public direct-MP4 fixture, and the configured OpenCode model. It verifies the URL dialog, wide sidebar, narrow fallback, decoded frame, idle pause, mute toggles, stop command, and cleanup. `tui-smoke:ytdlp` runs the same flow with a public YouTube fixture and allows for the resolver's 60-second extraction deadline. Pass a different OpenCode working directory as the first argument or set `MEDIA_TEST_CWD`. Override either fixture with `MEDIA_TEST_URL`, `MEDIA_TEST_TITLE`, and `MEDIA_TEST_PROMPT`; use `OPENCODE_BIN` to select the OpenCode executable.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for repository conventions.
 

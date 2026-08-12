@@ -71,8 +71,11 @@ describe("resolveMedia", () => {
 
     expect(command?.executable).toBe("C:/tools/yt-dlp.exe")
     expect(command?.signal).toBe(controller.signal)
+    expect(command?.timeoutMs).toBe(60_000)
     expect(command?.args.slice(-2)).toEqual(["--", "https://video.example/watch?v=1"])
     expect(command?.args).toContain("--no-config")
+    if (process.platform === "win32") expect(command?.args).toContain("--force-ipv4")
+    else expect(command?.args).not.toContain("--force-ipv4")
     expect(media).toMatchObject({
       id: "clip-1",
       title: "Subway Surfers",
@@ -137,7 +140,9 @@ describe("runYtDlp", () => {
       executable: process.execPath,
       args: ["-e", "setTimeout(() => {}, 60000)"],
       timeoutMs: 100,
-    })).rejects.toThrow("timed out after 100ms")
+    })).rejects.toThrow(
+      "yt-dlp timed out after 100ms; retry the media URL or use a direct media URL",
+    )
     expect(Date.now() - started).toBeLessThan(5_000)
   })
 

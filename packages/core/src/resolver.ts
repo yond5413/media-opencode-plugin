@@ -3,6 +3,7 @@ import { validateMediaUrl, type ResolvedMedia } from "./media"
 import { validatePlaybackSource, type PlaybackHttpHeaders } from "./playback/source"
 
 const DEFAULT_FORMAT = "best[height<=720][vcodec!=none][acodec!=none]/best[height<=720]/best"
+const DEFAULT_RESOLVE_TIMEOUT_MS = 60_000
 const PRINT_FIELDS = "%(.{id,title,webpage_url,extractor,is_live,live_status,duration,width,height,url,http_headers})#j"
 const DIRECT_MEDIA_PATH = /\.(mp4|webm|mov|mkv|m4v|flv|m3u8|mpd)$/i
 
@@ -45,6 +46,8 @@ export async function resolveMedia(input: string, options: ResolveMediaOptions =
       "--no-playlist",
       "--no-warnings",
       "--no-progress",
+      // Python can wait on an unusable IPv6 route instead of falling back on Windows.
+      ...(process.platform === "win32" ? ["--force-ipv4"] : []),
       "--format",
       options.format ?? DEFAULT_FORMAT,
       "--print",
@@ -53,7 +56,7 @@ export async function resolveMedia(input: string, options: ResolveMediaOptions =
       webpageUrl,
     ],
     ...(options.signal ? { signal: options.signal } : {}),
-    timeoutMs: options.timeoutMs ?? 30_000,
+    timeoutMs: options.timeoutMs ?? DEFAULT_RESOLVE_TIMEOUT_MS,
   })
   if (result.exitCode !== 0) {
     const detail = result.stderr.trim().split(/\r?\n/).at(-1)
@@ -127,7 +130,9 @@ export const runYtDlp: YtDlpRunner = async (command) => {
     void terminateProcessTree(subprocess).finally(() => cancelReject(error))
   }
   const abort = () => cancel(abortError())
-  const timer = setTimeout(() => cancel(new Error(`yt-dlp timed out after ${command.timeoutMs}ms`)), command.timeoutMs)
+  const timer = setTimeout(() => cancel(new Error(
+    `yt-dlp timed out after ${command.timeoutMs}ms; retry the media URL or use a direct media URL`,
+  )), command.timeoutMs)
   command.signal?.addEventListener("abort", abort, { once: true })
   try {
     const [stdout, stderr, exitCode] = await Promise.race([
@@ -158,13 +163,28 @@ async function terminateProcessTree(subprocess: Bun.Subprocess): Promise<void> {
     stderr: "ignore",
     windowsHide: true,
   })
-  await taskkill.exited.catch(() => {})
+  const taskkillExited = await Promise.race([
+    taskkill.exited.then(() => true, () => true),
+    Bun.sleep(2_000).then(() => false),
+  ])
+  if (!taskkillExited) {
+    try {
+      taskkill.kill()
+    } catch {
+      // Best-effort cleanup after the grace period.
+    }
+    taskkill.unref()
+  }
   try {
     subprocess.kill()
   } catch {
     // taskkill already reaped the process tree.
   }
-  await Promise.race([subprocess.exited.catch(() => 0), Bun.sleep(2_000)])
+  const subprocessExited = await Promise.race([
+    subprocess.exited.then(() => true, () => true),
+    Bun.sleep(2_000).then(() => false),
+  ])
+  if (!subprocessExited) subprocess.unref()
 }
 
 function parseJsonRecord(value: string): Record<string, unknown> {

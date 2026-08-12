@@ -14,10 +14,16 @@ const installedExecutable = resolve(
 )
 const executable = process.env.OPENCODE_BIN ?? (existsSync(installedExecutable) ? installedExecutable : "opencode")
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-const workingDirectory = process.env.MEDIA_TEST_CWD ?? process.argv[2] ?? projectRoot
+const smokeArguments = process.argv.slice(2)
+const useYtDlpFixture = smokeArguments.includes("--yt-dlp")
+const workingDirectory = process.env.MEDIA_TEST_CWD
+  ?? smokeArguments.find((argument) => argument !== "--yt-dlp")
+  ?? projectRoot
 const mediaUrl = process.env.MEDIA_TEST_URL
-  ?? "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
-const mediaTitle = process.env.MEDIA_TEST_TITLE ?? "ForBiggerBlazes.mp4"
+  ?? (useYtDlpFixture
+    ? "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+    : "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4")
+const mediaTitle = process.env.MEDIA_TEST_TITLE ?? (useYtDlpFixture ? "Me at the zoo" : "ForBiggerBlazes.mp4")
 const escapeKey = "\x1b[27u"
 const controlC = "\x1b[99;5u"
 const delayCommand = process.platform === "win32"
@@ -146,7 +152,7 @@ try {
   await waitForFlag("background media resolved", () => {
     const position = findPositions("media mode").find((item) => item.column >= 90)
     return Boolean(position && panelContains(position, mediaTitle))
-  }, 60_000)
+  }, useYtDlpFixture ? 90_000 : 60_000, /yt-dlp|stream URL/i)
   const resolutionMs = Date.now() - resolutionStartedAt
   await waitForFlag("video frame rendered", () => {
     const position = findPositions("media mode").find((item) => item.column >= 90)

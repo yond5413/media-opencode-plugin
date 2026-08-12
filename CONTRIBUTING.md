@@ -7,7 +7,7 @@ Contributions are welcome. Keep changes focused, tested, and compatible with the
 Requirements:
 
 - Bun 1.3 or newer
-- Node 20 or newer for the PTY smoke harness
+- Node 22.18 or newer for the PTY smoke harness
 - OpenCode 1.18 or newer for TUI integration work
 - libmpv for native smoke tests
 

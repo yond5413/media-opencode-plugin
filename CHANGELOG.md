@@ -19,4 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Wide sidebar and narrow bottom-panel placements.
 - Unit, native smoke, and real OpenCode PTY smoke coverage.
 
+### Fixed
+
+- Avoid stalled yt-dlp extraction on unusable Windows IPv6 routes, allow up to 60 seconds for webpage extraction, and report actionable timeout recovery guidance.
+
 [0.1.0]: https://github.com/yond5413/media-opencode-plugin/releases/tag/v0.1.0

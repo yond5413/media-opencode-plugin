@@ -15,7 +15,8 @@
     "typecheck": "bunx tsc --noEmit",
     "check": "bun run typecheck && bun test",
     "smoke": "bun run packages/core/src/smoke.ts",
-    "tui-smoke": "node scripts/tui-smoke.ts"
+    "tui-smoke": "node scripts/tui-smoke.ts",
+    "tui-smoke:ytdlp": "node scripts/tui-smoke.ts --yt-dlp"
   },
   "devDependencies": {
     "@lydell/node-pty": "1.2.0-beta.15",
