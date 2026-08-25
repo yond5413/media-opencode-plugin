@@ -4,15 +4,9 @@ import { existsSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { resolveOpenCodeExecutable } from "./resolve-opencode.ts"
 
-const installedExecutable = resolve(
-  dirname(process.execPath),
-  "node_modules",
-  "opencode-ai",
-  "bin",
-  process.platform === "win32" ? "opencode.exe" : "opencode",
-)
-const executable = process.env.OPENCODE_BIN ?? (existsSync(installedExecutable) ? installedExecutable : "opencode")
+const executable = resolveOpenCodeExecutable()
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const smokeArguments = process.argv.slice(2)
 const useYtDlpFixture = smokeArguments.includes("--yt-dlp")
@@ -22,8 +16,8 @@ const workingDirectory = process.env.MEDIA_TEST_CWD
 const mediaUrl = process.env.MEDIA_TEST_URL
   ?? (useYtDlpFixture
     ? "https://www.youtube.com/watch?v=jNQXAC9IVRw"
-    : "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4")
-const mediaTitle = process.env.MEDIA_TEST_TITLE ?? (useYtDlpFixture ? "Me at the zoo" : "ForBiggerBlazes.mp4")
+    : "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")
+const mediaTitle = process.env.MEDIA_TEST_TITLE ?? (useYtDlpFixture ? "Me at the zoo" : "flower.mp4")
 const escapeKey = "\x1b[27u"
 const controlC = "\x1b[99;5u"
 const delayCommand = process.platform === "win32"
