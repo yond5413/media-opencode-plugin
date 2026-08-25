@@ -6,21 +6,15 @@ export interface PlaybackHttpHeaders {
 
 export interface PlaybackSource {
   url: string
+  audioUrl?: string
   httpHeaders?: PlaybackHttpHeaders
 }
 
 export type MpvNetworkOption = readonly [name: string, value: string]
 
 export function validatePlaybackSource(source: PlaybackSource): PlaybackSource {
-  let url: URL
-  try {
-    url = new URL(source.url)
-  } catch (cause) {
-    throw new Error("stream URL is invalid", { cause })
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new Error("stream URL must use HTTP or HTTPS")
-  }
+  assertMediaUrl("stream URL", source.url)
+  if (source.audioUrl !== undefined) assertMediaUrl("audio stream URL", source.audioUrl)
 
   const headers = source.httpHeaders
   if (headers?.userAgent !== undefined) assertHeaderValue("User-Agent", headers.userAgent)
@@ -36,6 +30,18 @@ export function validatePlaybackSource(source: PlaybackSource): PlaybackSource {
     }
   }
   return source
+}
+
+function assertMediaUrl(name: string, value: string): void {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch (cause) {
+    throw new Error(`${name} is invalid`, { cause })
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error(`${name} must use HTTP or HTTPS`)
+  }
 }
 
 export function mpvNetworkOptions(headers: PlaybackHttpHeaders | undefined): MpvNetworkOption[] {

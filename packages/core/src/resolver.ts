@@ -2,9 +2,9 @@ import { ensureYtDlp } from "./binary"
 import { validateMediaUrl, type ResolvedMedia } from "./media"
 import { validatePlaybackSource, type PlaybackHttpHeaders } from "./playback/source"
 
-const DEFAULT_FORMAT = "best[height<=720][vcodec!=none][acodec!=none]/best[height<=720]/best"
+const DEFAULT_FORMAT = "best[height<=720][vcodec!=none][acodec!=none]/bestvideo[height<=720]+bestaudio/bestvideo[height<=720]"
 const DEFAULT_RESOLVE_TIMEOUT_MS = 60_000
-const PRINT_FIELDS = "%(.{id,title,webpage_url,extractor,is_live,live_status,duration,width,height,url,http_headers})#j"
+const PRINT_FIELDS = "%(.{id,title,webpage_url,extractor,is_live,live_status,duration,width,height,url,http_headers,requested_formats})#j"
 const DIRECT_MEDIA_PATH = /\.(mp4|webm|mov|mkv|m4v|flv|m3u8|mpd)$/i
 
 export interface YtDlpCommand {
@@ -66,10 +66,17 @@ export async function resolveMedia(input: string, options: ResolveMediaOptions =
   const output = result.stdout.trim()
   if (!output) throw new Error("yt-dlp returned no media information")
   const data = parseJsonRecord(output)
-  if (typeof data.url !== "string") throw new Error("yt-dlp did not return a playable stream URL")
+  const requested = parseRequestedFormats(data.requested_formats)
+  const video = typeof data.url === "string" ? data : requested.video
+  if (!video || typeof video.url !== "string") throw new Error("yt-dlp did not return a playable video stream URL")
 
-  const httpHeaders = parseHttpHeaders(data.http_headers)
-  const source = validatePlaybackSource({ url: data.url, ...(httpHeaders ? { httpHeaders } : {}) })
+  const httpHeaders = parseHttpHeaders(video.http_headers ?? data.http_headers)
+  const audioUrl = typeof data.url === "string" ? undefined : optionalString(requested.audio?.url)
+  const source = validatePlaybackSource({
+    url: video.url,
+    ...(audioUrl ? { audioUrl } : {}),
+    ...(httpHeaders ? { httpHeaders } : {}),
+  })
   const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : new URL(webpageUrl).hostname
   const id = optionalString(data.id)
   const extractor = optionalString(data.extractor)
@@ -212,6 +219,20 @@ function parseHttpHeaders(value: unknown): PlaybackHttpHeaders | undefined {
     ...(headers.origin ? { origin: headers.origin } : {}),
   }
   return Object.keys(result).length > 0 ? result : undefined
+}
+
+function parseRequestedFormats(value: unknown): {
+  video: Record<string, unknown> | undefined
+  audio: Record<string, unknown> | undefined
+} {
+  if (!Array.isArray(value)) return { video: undefined, audio: undefined }
+  const formats = value.filter((entry): entry is Record<string, unknown> => (
+    Boolean(entry) && typeof entry === "object" && !Array.isArray(entry) && typeof entry.url === "string"
+  ))
+  return {
+    video: formats.find((entry) => typeof entry.vcodec === "string" && entry.vcodec !== "none"),
+    audio: formats.find((entry) => entry.vcodec === "none" && typeof entry.acodec === "string" && entry.acodec !== "none"),
+  }
 }
 
 function optionalString(value: unknown): string | undefined {

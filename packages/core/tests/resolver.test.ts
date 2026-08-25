@@ -74,6 +74,7 @@ describe("resolveMedia", () => {
     expect(command?.timeoutMs).toBe(60_000)
     expect(command?.args.slice(-2)).toEqual(["--", "https://video.example/watch?v=1"])
     expect(command?.args).toContain("--no-config")
+    expect(command?.args[command.args.indexOf("--format") + 1]).toContain("+bestaudio")
     if (process.platform === "win32") expect(command?.args).toContain("--force-ipv4")
     else expect(command?.args).not.toContain("--force-ipv4")
     expect(media).toMatchObject({
@@ -92,6 +93,39 @@ describe("resolveMedia", () => {
           origin: "https://video.example",
         },
       },
+    })
+  })
+
+  test("returns separate video and audio sources selected by yt-dlp", async () => {
+    const media = await resolveMedia("https://video.example/watch?v=separate", {
+      ytDlpPath: "yt-dlp",
+      runner: async () => ({
+        exitCode: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          title: "Separate streams",
+          requested_formats: [
+            {
+              url: "https://cdn.example/video.mp4",
+              vcodec: "avc1.64001f",
+              acodec: "none",
+              http_headers: { "User-Agent": "video-agent" },
+            },
+            {
+              url: "https://cdn.example/audio.webm",
+              vcodec: "none",
+              acodec: "opus",
+              http_headers: { "User-Agent": "video-agent" },
+            },
+          ],
+        }),
+      }),
+    })
+
+    expect(media.source).toEqual({
+      url: "https://cdn.example/video.mp4",
+      audioUrl: "https://cdn.example/audio.webm",
+      httpHeaders: { userAgent: "video-agent" },
     })
   })
 

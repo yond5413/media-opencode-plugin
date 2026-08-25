@@ -70,6 +70,39 @@ describe("binary discovery", () => {
 })
 
 describe("yt-dlp bootstrap", () => {
+  test("bootstraps the current cache instead of reusing a legacy managed binary", async () => {
+    const directory = await temporaryDirectory()
+    const legacy = join(directory, "chad-opencode", "bin", "yt-dlp.exe")
+    await mkdir(dirname(legacy), { recursive: true })
+    await Bun.write(legacy, "stale yt-dlp")
+    const bytes = new TextEncoder().encode("current yt-dlp")
+    const digest = new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
+    const fetcher = async (input: string | URL | Request) => {
+      if (String(input).includes("releases/latest")) {
+        return Response.json({
+          assets: [{
+            name: "yt-dlp.exe",
+            browser_download_url: "https://downloads.example/yt-dlp.exe",
+            digest: `sha256:${digest}`,
+          }],
+        })
+      }
+      return new Response(bytes)
+    }
+
+    const result = await ensureYtDlp({
+      env: { LOCALAPPDATA: directory },
+      platform: "win32",
+      arch: "x64",
+      which: () => null,
+      fetcher: fetcher as typeof fetch,
+    })
+
+    expect(result).toBe(join(directory, "media-opencode", "bin", "yt-dlp.exe"))
+    expect(await Bun.file(result).text()).toBe("current yt-dlp")
+    expect(await Bun.file(legacy).text()).toBe("stale yt-dlp")
+  })
+
   test("downloads and verifies the official release asset", async () => {
     const directory = await temporaryDirectory()
     const bytes = new TextEncoder().encode("standalone yt-dlp")

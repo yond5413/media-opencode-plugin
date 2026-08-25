@@ -69,6 +69,7 @@ let nextRequestId = 100n
 let nextFrameId = 0
 let lastRenderAt = 0
 let needsRender = false
+let pendingAudioUrl: string | null = null
 const pendingCommands = new Map<bigint, ReturnType<typeof cStringVector>>()
 const inFlight = new Map<number, InFlightFrame>()
 
@@ -154,6 +155,7 @@ function initialize(message: StartPlaybackMessage): void {
   if (message.loop) setOption("loop-file", "inf")
   validatePlaybackSource(message.source)
   for (const [name, value] of mpvNetworkOptions(message.source.httpHeaders)) setOption(name, value)
+  pendingAudioUrl = message.source.audioUrl ?? null
   if (Number.isFinite(message.startSeconds) && (message.startSeconds ?? 0) > 0) setOption("start", `+${message.startSeconds}`)
   assertMpv(symbols, "initializing libmpv", symbols.mpv_initialize(handle))
   const logLevel = cString("warn")
@@ -211,7 +213,12 @@ function drainEvents(): void {
       const text = textPointer ? String(new CString(textPointer as Pointer)).trim() : "unknown libmpv message"
       post({ type: "warning", message: `[${prefix}:${level}] ${text}` })
     }
-    if (eventId === MPV_EVENT.FILE_LOADED) post({ type: "ready" })
+    if (eventId === MPV_EVENT.FILE_LOADED) {
+      const audioUrl = pendingAudioUrl
+      pendingAudioUrl = null
+      if (audioUrl) command(["audio-add", audioUrl, "select"])
+      post({ type: "ready" })
+    }
     if (eventId === MPV_EVENT.PROPERTY_CHANGE && data) post({ type: "property", ...decodeProperty(data as Pointer) })
     if (eventId === MPV_EVENT.END_FILE && data) {
       const reason = read.i32(data as Pointer, 0)
@@ -345,6 +352,7 @@ function shutdown(): void {
   }
   handle = null
   pendingCommands.clear()
+  pendingAudioUrl = null
   inFlight.clear()
   try {
     library?.close()

@@ -53,7 +53,10 @@ describe("LibMpvSession", () => {
     const factory: PlaybackWorkerFactory = () => worker
     const session = new LibMpvSession({
       dllPath: "C:/libmpv-2.dll",
-      source: { url: "https://example.test/video.mp4" },
+      source: {
+        url: "https://example.test/video.mp4",
+        audioUrl: "https://example.test/audio.m4a",
+      },
       width: 32,
       height: 18,
       muted: true,
@@ -70,6 +73,10 @@ describe("LibMpvSession", () => {
       muted: true,
       volume: 40,
       loop: true,
+      source: {
+        url: "https://example.test/video.mp4",
+        audioUrl: "https://example.test/audio.m4a",
+      },
     })
     worker.emit({ type: "ready" })
     worker.emit({ type: "property", name: "duration", value: 120 })
@@ -166,5 +173,9 @@ describe("playback source validation", () => {
       url: "https://cdn.test/video.mp4",
       httpHeaders: { referer: "https://watch.test/\r\nX-Bad: yes" },
     })).toThrow("invalid characters")
+    expect(() => validatePlaybackSource({
+      url: "https://cdn.test/video.mp4",
+      audioUrl: "file:///secret.m4a",
+    })).toThrow("audio stream URL must use HTTP or HTTPS")
   })
 })

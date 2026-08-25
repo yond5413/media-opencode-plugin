@@ -22,6 +22,10 @@ export interface EnsureYtDlpOptions extends BinaryLookupOptions {
 }
 
 export function findYtDlp(options: BinaryLookupOptions = {}): string | null {
+  return findYtDlpCandidate(options, true)
+}
+
+function findYtDlpCandidate(options: BinaryLookupOptions, includeLegacyCache: boolean): string | null {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const which = options.which ?? Bun.which
@@ -30,13 +34,15 @@ export function findYtDlp(options: BinaryLookupOptions = {}): string | null {
     env.CHAD_OPENCODE_YTDLP,
     which(platform === "win32" ? "yt-dlp.exe" : "yt-dlp"),
     ytDlpCachePath(options),
-    options.cacheDir === undefined ? legacyYtDlpCachePath(options) : undefined,
+    includeLegacyCache && options.cacheDir === undefined ? legacyYtDlpCachePath(options) : undefined,
   ]
   return candidates.find((candidate): candidate is string => Boolean(candidate && existsSync(candidate))) ?? null
 }
 
 export async function ensureYtDlp(options: EnsureYtDlpOptions = {}): Promise<string> {
-  const existing = findYtDlp(options)
+  // Explicit legacy overrides remain supported, but a legacy managed cache must
+  // not prevent this package from bootstrapping a current verified release.
+  const existing = findYtDlpCandidate(options, false)
   if (existing) return existing
 
   const target = ytDlpCachePath(options)
